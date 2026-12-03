@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useApp } from "../context/AppContext";
 import { searchJourney } from "../api";
 import { C, GreenButton, ErrorBanner, Spinner } from "../components/ui";
-import PlacesAutocomplete from "../components/PlacesAutocomplete";
+import PlacesAutocomplete from "../components/Placesautocomplete";
  
 export default function SearchScreen() {
   const { state, dispatch } = useApp();

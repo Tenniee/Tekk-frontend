@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useApp } from "../context/AppContext";
-import CompassRing from "../components/Compassing";
+import CompassRing from "../components/compassing";
 import MapLayer from "../components/MapLayer";
 import { useCompass, useBearingToTarget, distanceTo } from "../hooks/useCompass";
 import { C, LEG_TYPE_COLOR, VEHICLE_LABEL, VEHICLE_COLOR } from "../components/ui";
