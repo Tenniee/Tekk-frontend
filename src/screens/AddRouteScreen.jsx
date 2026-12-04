@@ -38,6 +38,8 @@ export default function AddRouteScreen() {
   const [loading, setLoading]         = useState(false);
   const [error, setError]             = useState(null);
   const [success, setSuccess]         = useState(false);
+  const [goesBack, setGoesBack]         = useState(null);   // null = not answered yet
+  const [returnStatus, setReturnStatus] = useState("none");
 
   const validate = (s) => {
     if (s === 1) {
@@ -84,14 +86,16 @@ export default function AddRouteScreen() {
 
   const handleSubmit = async () => {
     setError(null);
+    if (goesBack === null) { setError("Tell us if it also goes back the same way"); return; }
     setLoading(true);
     try {
-      await createRoute({
+      const res = await createRoute({
         vehicle_type: vehicleType,
         origin: toRef(origin),
         destination: toRef(destination),
         typical_fare_ngn: fare ? parseInt(fare, 10) : null,
         notes: notes.trim() || null,
+        also_return: goesBack,
         waypoints: stops.map((s) => ({
           ...toRef(s.loc),
           is_boarding_point: s.canBoard,
@@ -99,6 +103,7 @@ export default function AddRouteScreen() {
           zone_radius_m: 150,
         })),
       });
+      setReturnStatus(res?.return_status || "none");
       setSuccess(true);
     } catch (err) {
       setError(err.message);
@@ -110,6 +115,7 @@ export default function AddRouteScreen() {
   const reset = () => {
     setSuccess(false); setStep(0); setOrigin(null); setDestination(null);
     setStops([]); setDraft(null); setFare(""); setNotes(""); setError(null);
+    setGoesBack(null); setReturnStatus("none");
     setPickerKey((k) => k + 1);
   };
 
@@ -118,6 +124,14 @@ export default function AddRouteScreen() {
       <div style={{ padding: "2rem 1rem", textAlign: "center" }}>
         <div style={{ fontSize: 48, marginBottom: "1rem" }}>✅</div>
         <div style={{ fontFamily: "'Space Mono', monospace", color: C.green, fontSize: 16, fontWeight: 700 }}>ROUTE SUBMITTED</div>
+        {returnStatus === "created" && (
+          <div style={{ color: C.green, fontSize: 13, marginTop: 8 }}>Both directions were added.</div>
+        )}
+        {returnStatus === "already_exists" && (
+          <div style={{ color: C.amber, fontSize: 13, marginTop: 8 }}>
+            The way back was already on Trekk, so only this direction was added.
+          </div>
+        )}
         <div style={{ color: C.textSec, fontSize: 13, marginTop: 8, marginBottom: "1.5rem" }}>
           It'll go live once 3 people verify it. Thank you for contributing!
         </div>
@@ -247,6 +261,28 @@ export default function AddRouteScreen() {
             ))}
             {notes && <div style={{ fontSize: 12, color: C.textSec, marginTop: 8 }}>{notes}</div>}
           </div>
+
+          <div style={{
+            background: C.bgCard, border: `1px solid ${goesBack === null ? C.amber : C.border}`,
+            borderRadius: 12, padding: "12px 14px", marginBottom: "1rem",
+          }}>
+            <div style={{ fontSize: 14, color: C.textPri, fontWeight: 600, marginBottom: 4 }}>
+              Does it also go back the same way?
+            </div>
+            <div style={{ fontSize: 12, color: C.textSec, marginBottom: 10 }}>
+              From {destination.name} back to {origin.name}, through the same places.
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <ChoiceButton active={goesBack === true} onClick={() => setGoesBack(true)}>Yes, both ways</ChoiceButton>
+              <ChoiceButton active={goesBack === false} onClick={() => setGoesBack(false)}>No, one way only</ChoiceButton>
+            </div>
+            {goesBack === true && (
+              <div style={{ fontSize: 11, color: C.textSec, marginTop: 10, lineHeight: 1.5 }}>
+                On the way back: {[destination.name, ...[...stops].reverse().map((s) => s.loc.name), origin.name].join(" → ")}.
+                {" "}If the way back uses different places, choose "No" and add it as its own route.
+              </div>
+            )}
+          </div>
         </>
       )}
 
@@ -288,6 +324,20 @@ function FieldInput({ placeholder, value, onChange, type = "text" }) {
         fontFamily: "'DM Sans', sans-serif", outline: "none", marginBottom: "0.5rem",
       }}
     />
+  );
+}
+
+function ChoiceButton({ children, active, onClick }) {
+  return (
+    <button onClick={onClick} style={{
+      padding: "11px 8px", borderRadius: 10, cursor: "pointer", fontSize: 13, fontWeight: 600,
+      border: `1px solid ${active ? C.green : C.border}`,
+      background: active ? `${C.green}18` : "transparent",
+      color: active ? C.green : C.textSec,
+      fontFamily: "'DM Sans', sans-serif",
+    }}>
+      {children}
+    </button>
   );
 }
 
