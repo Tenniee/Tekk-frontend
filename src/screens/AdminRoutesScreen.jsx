@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import {
-  adminListRoutes, adminGetRoute, adminUpdateRoute, adminReplaceStops,
+  adminListRoutes, adminGetRoute, adminUpdateRoute, adminReplaceStops, adminDeleteRoute,
   getAdminKey, setAdminKey,
 } from "../api/admin";
 import { C, GreenButton, SectionLabel, ErrorBanner, Spinner, VEHICLE_COLOR, VEHICLE_LABEL } from "../components/ui";
@@ -10,6 +10,7 @@ import LocationPicker from "../components/LocationPicker";
  * AdminRoutesScreen
  * Find a route that already exists and fix it: vehicle, fare, notes, status,
  * and its stops (rename, reorder, remove, add, change start/end).
+ * Routes that aren't active can also be deleted.
  *
  * Built so it can move behind admin accounts later: all server access goes
  * through ../api/admin and the server's require_admin check.
@@ -76,6 +77,16 @@ function RouteList({ onOpen }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [q, status]);
 
+  const remove = async (id) => {
+    setError(null);
+    try {
+      await adminDeleteRoute(id);
+      setItems((prev) => prev.filter((r) => r.id !== id)); // only after the server succeeds
+    } catch (e) {
+      setError(e.message);
+    }
+  };
+
   const saveKey = () => { setAdminKey(keyInput.trim()); setKeyOpen(false); load(); };
 
   return (
@@ -106,22 +117,25 @@ function RouteList({ onOpen }) {
       )}
 
       {items.map((r) => (
-        <button key={r.id} onClick={() => onOpen(r.id)} style={{
-          width: "100%", textAlign: "left", padding: "10px 12px", marginBottom: 6,
-          background: C.bgCard, border: `1px solid ${C.border}`, borderRadius: 10, cursor: "pointer",
-        }}>
-          <div style={{ fontSize: 13.5, color: C.textPri }}>
-            {r.origin_name} <span style={{ color: C.textMuted }}>›</span> {r.destination_name}
-          </div>
-          <div style={{ display: "flex", gap: 10, marginTop: 4, fontSize: 11, alignItems: "center" }}>
-            <span style={{ color: vColor(r.vehicle_type) }}>{vLabel(r.vehicle_type)}</span>
-            <span style={{ color: STATUS_COLOR[r.status] }}>{r.status}</span>
-            {r.typical_fare_ngn != null && <span style={{ color: C.textSec }}>₦{r.typical_fare_ngn}</span>}
-            <span style={{ color: C.textMuted }}>
-              ✓{r.verification_count}{r.report_count > 0 ? ` · ⚑${r.report_count}` : ""}
-            </span>
-          </div>
-        </button>
+        <div key={r.id} style={{ marginBottom: 6 }}>
+          <button onClick={() => onOpen(r.id)} style={{
+            width: "100%", textAlign: "left", padding: "10px 12px",
+            background: C.bgCard, border: `1px solid ${C.border}`, borderRadius: 10, cursor: "pointer",
+          }}>
+            <div style={{ fontSize: 13.5, color: C.textPri }}>
+              {r.origin_name} <span style={{ color: C.textMuted }}>›</span> {r.destination_name}
+            </div>
+            <div style={{ display: "flex", gap: 10, marginTop: 4, fontSize: 11, alignItems: "center" }}>
+              <span style={{ color: vColor(r.vehicle_type) }}>{vLabel(r.vehicle_type)}</span>
+              <span style={{ color: STATUS_COLOR[r.status] }}>{r.status}</span>
+              {r.typical_fare_ngn != null && <span style={{ color: C.textSec }}>₦{r.typical_fare_ngn}</span>}
+              <span style={{ color: C.textMuted }}>
+                ✓{r.verification_count}{r.report_count > 0 ? ` · ⚑${r.report_count}` : ""}
+              </span>
+            </div>
+          </button>
+          {r.status !== "active" && <DeleteButton onDelete={() => remove(r.id)} />}
+        </div>
       ))}
 
       <div style={{ marginTop: "1.2rem" }}>
@@ -277,6 +291,17 @@ function RouteEditor({ routeId, onBack }) {
     }
   };
 
+  const deleteRoute = async () => {
+    setError(null); setNotice(null);
+    try {
+      await adminDeleteRoute(routeId);
+      onBack();
+    } catch (e) {
+      setError(e.message);
+      window.alert(e.message); // the error banner is far above this button
+    }
+  };
+
   const header = (
     <button onClick={onBack} style={{ background: "none", border: "none", color: C.textSec, fontSize: 13, cursor: "pointer", padding: 0, marginBottom: "0.8rem" }}>
       ← All routes
@@ -384,6 +409,13 @@ function RouteEditor({ routeId, onBack }) {
       <LocationPicker key={`d-${pickerKey}`} placeholder="Where it ends" value={destination} onChange={setDest} dotColor="#FF4D4D" bias={origin || undefined} />
 
       {savingStops ? <Spinner /> : <GreenButton onClick={saveStops} style={{ width: "100%", marginTop: "0.4rem" }}>SAVE STOPS</GreenButton>}
+
+      {/* Delete: based on the saved status, not the unsaved chip selection */}
+      {route.status !== "active" && (
+        <div style={{ marginTop: "1.4rem" }}>
+          <DeleteButton onDelete={deleteRoute} />
+        </div>
+      )}
       <div style={{ height: "2rem" }} />
     </div>
   );
@@ -402,6 +434,31 @@ const miniBtn = (disabled) => ({
   background: "none", border: "none", color: C.textMuted, cursor: disabled ? "default" : "pointer",
   fontSize: 14, opacity: disabled ? 0.3 : 1, padding: "0 4px",
 });
+
+// Two taps to delete, so one slip can't remove a route
+function DeleteButton({ onDelete }) {
+  const [armed, setArmed] = useState(false);
+  const [busy, setBusy]   = useState(false);
+  const base = { background: "none", border: "none", cursor: "pointer", fontSize: 12, padding: "4px 6px" };
+
+  const confirm = async () => {
+    setBusy(true);
+    try { await onDelete(); }
+    finally { setBusy(false); setArmed(false); }
+  };
+
+  if (busy) return <Spinner />;
+  if (!armed) {
+    return <button onClick={() => setArmed(true)} style={{ ...base, color: "#FF4D4D" }}>Delete</button>;
+  }
+  return (
+    <div>
+      <span style={{ fontSize: 12, color: C.textSec }}>Delete for good?</span>
+      <button onClick={confirm} style={{ ...base, color: "#FF4D4D", fontWeight: 600 }}>Yes, delete</button>
+      <button onClick={() => setArmed(false)} style={{ ...base, color: C.textSec }}>Cancel</button>
+    </div>
+  );
+}
 
 function Chip({ children, active, color, onClick }) {
   return (

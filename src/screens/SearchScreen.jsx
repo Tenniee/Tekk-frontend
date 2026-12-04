@@ -32,6 +32,7 @@ export default function SearchScreen() {
         originName: origin.name, destinationName: destination.name,
       });
       dispatch({ type: "SEARCH_SUCCESS", result });
+      console.log("searchJourney result:", result);
     } catch (err) {
       dispatch({ type: "SEARCH_ERROR", error: err.message });
     }

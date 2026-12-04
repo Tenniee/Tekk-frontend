@@ -1,7 +1,31 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { getPlaceSuggestions, getPlaceCoordinates, geocodeAddress } from "../api/maps";
 import { C } from "./ui";
- 
+
+// ── Rate-limit protection ──────────────────────────────────────────────────────
+const DEBOUNCE_MS  = 450;     // wait for the user to stop typing
+const MIN_CHARS    = 3;       // don't search on 1-2 letters
+const COOLDOWN_MS  = 15_000;  // after a 429, stop calling Google for a bit
+const CACHE_LIMIT  = 100;
+
+// Module-level so the origin and destination boxes share them:
+// the same text is never fetched twice, and a 429 pauses both boxes.
+const suggestionCache = new Map();
+let cooldownUntil = 0;
+
+function cacheGet(key) {
+  return suggestionCache.get(key);
+}
+function cacheSet(key, value) {
+  if (suggestionCache.size >= CACHE_LIMIT) {
+    suggestionCache.delete(suggestionCache.keys().next().value); // drop oldest
+  }
+  suggestionCache.set(key, value);
+}
+function isRateLimited(err) {
+  return err?.status === 429 || /429|too many|quota|rate/i.test(err?.message || "");
+}
+
 /**
  * PlacesAutocomplete
  * A search input that shows Google Places suggestions as the user types.
@@ -14,17 +38,26 @@ import { C } from "./ui";
  *   onSelect     — called with { name, lat, lng } when user picks a place
  */
 export default function PlacesAutocomplete({ placeholder, value, dotColor, onSelect }) {
-  const [query, setQuery]           = useState(value || "");
+  const [query, setQuery]             = useState(value || "");
   const [suggestions, setSuggestions] = useState([]);
-  const [open, setOpen]             = useState(false);
-  const [loading, setLoading]       = useState(false);
-  const [activeIdx, setActiveIdx]   = useState(-1);
-  const debounceRef                 = useRef(null);
-  const containerRef                = useRef(null);
- 
+  const [open, setOpen]               = useState(false);
+  const [loading, setLoading]         = useState(false);
+  const [activeIdx, setActiveIdx]     = useState(-1);
+
+  const debounceRef     = useRef(null);
+  const blurTimerRef    = useRef(null);
+  const containerRef    = useRef(null);
+  const requestIdRef    = useRef(0);      // only the latest request may update the UI
+  const lastSelectedRef = useRef(value || ""); // name of the last picked place
+  const openRef         = useRef(false);
+  openRef.current = open;
+
   // Sync external value changes (e.g. swap button)
-  useEffect(() => { setQuery(value || ""); }, [value]);
- 
+  useEffect(() => {
+    setQuery(value || "");
+    lastSelectedRef.current = value || "";
+  }, [value]);
+
   // Close dropdown when clicking outside
   useEffect(() => {
     const handler = (e) => {
@@ -35,31 +68,69 @@ export default function PlacesAutocomplete({ placeholder, value, dotColor, onSel
     document.addEventListener("mousedown", handler);
     return () => document.removeEventListener("mousedown", handler);
   }, []);
- 
+
+  // Clean up timers and ignore in-flight responses on unmount
+  useEffect(() => () => {
+    clearTimeout(debounceRef.current);
+    clearTimeout(blurTimerRef.current);
+    requestIdRef.current++;
+  }, []);
+
+  const cancelPending = () => {
+    clearTimeout(debounceRef.current);
+    requestIdRef.current++;   // any request already in flight is now stale
+    setLoading(false);
+  };
+
   const fetchSuggestions = useCallback(async (input) => {
-    if (input.trim().length < 2) { setSuggestions([]); setOpen(false); return; }
+    const key = input.trim().toLowerCase();
+    if (key.length < MIN_CHARS) { setSuggestions([]); setOpen(false); return; }
+
+    // Same text as before: no network call
+    const cached = cacheGet(key);
+    if (cached) {
+      setSuggestions(cached);
+      setOpen(cached.length > 0);
+      setActiveIdx(-1);
+      return;
+    }
+
+    // Google told us to slow down recently
+    if (Date.now() < cooldownUntil) return;
+
+    const id = ++requestIdRef.current;
     setLoading(true);
     try {
       const results = await getPlaceSuggestions(input);
+      if (id !== requestIdRef.current) return;   // user kept typing, drop this answer
+      cacheSet(key, results);
       setSuggestions(results);
       setOpen(results.length > 0);
       setActiveIdx(-1);
+    } catch (err) {
+      if (isRateLimited(err)) cooldownUntil = Date.now() + COOLDOWN_MS;
+      if (id === requestIdRef.current) { setSuggestions([]); setOpen(false); }
+      console.error("Place suggestions failed:", err);
     } finally {
-      setLoading(false);
+      if (id === requestIdRef.current) setLoading(false);
     }
   }, []);
- 
+
   const handleChange = (e) => {
     const val = e.target.value;
     setQuery(val);
-    clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => fetchSuggestions(val), 280);
+    cancelPending();
+    if (val.trim().length < MIN_CHARS) { setSuggestions([]); setOpen(false); return; }
+    debounceRef.current = setTimeout(() => fetchSuggestions(val), DEBOUNCE_MS);
   };
- 
+
   const handleSelect = async (suggestion) => {
+    cancelPending();
+    clearTimeout(blurTimerRef.current);   // the blur that follows a click must not geocode again
+    lastSelectedRef.current = suggestion.description;
     setOpen(false);
     setQuery(suggestion.description);
- 
+
     // If we have a placeId, get exact coordinates
     if (suggestion.placeId) {
       const coords = await getPlaceCoordinates(suggestion.placeId);
@@ -68,20 +139,20 @@ export default function PlacesAutocomplete({ placeholder, value, dotColor, onSel
         return;
       }
     }
- 
+
     // Fallback — coordinates already in suggestion (local fallback places)
     if (suggestion.lat != null) {
       onSelect({ name: suggestion.description, lat: suggestion.lat, lng: suggestion.lng });
       return;
     }
- 
+
     // Last resort — geocode the text
     const coords = await geocodeAddress(suggestion.description);
     if (coords) {
       onSelect({ name: suggestion.description, lat: coords.lat, lng: coords.lng });
     }
   };
- 
+
   // Handle keyboard navigation
   const handleKeyDown = (e) => {
     if (!open) return;
@@ -98,20 +169,31 @@ export default function PlacesAutocomplete({ placeholder, value, dotColor, onSel
       setOpen(false);
     }
   };
- 
-  // Handle manual entry (user types full address and presses Enter)
-  const handleBlur = async () => {
-    // Small delay so click on suggestion fires first
-    setTimeout(async () => {
-      if (!open && query.trim() && query !== value) {
-        const coords = await geocodeAddress(query);
-        if (coords) {
-          onSelect({ name: query, lat: coords.lat, lng: coords.lng });
-        }
+
+  // Handle manual entry (user typed a full address and left the field).
+  // Skips the geocode if the text is a place they already picked, which used to
+  // fire an extra Google request after every selection.
+  const handleBlur = () => {
+    clearTimeout(blurTimerRef.current);
+    blurTimerRef.current = setTimeout(async () => {
+      const typed = query.trim();
+      if (
+        openRef.current ||
+        typed.length < MIN_CHARS ||
+        typed === lastSelectedRef.current.trim() ||
+        Date.now() < cooldownUntil
+      ) return;
+
+      lastSelectedRef.current = typed;   // don't geocode the same text twice
+      try {
+        const coords = await geocodeAddress(typed);
+        if (coords) onSelect({ name: typed, lat: coords.lat, lng: coords.lng });
+      } catch (err) {
+        if (isRateLimited(err)) cooldownUntil = Date.now() + COOLDOWN_MS;
       }
     }, 200);
   };
- 
+
   return (
     <div ref={containerRef} style={{ position: "relative", flex: 1 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 14px" }}>
@@ -138,7 +220,7 @@ export default function PlacesAutocomplete({ placeholder, value, dotColor, onSel
           }} />
         )}
       </div>
- 
+
       {/* Dropdown */}
       {open && suggestions.length > 0 && (
         <div style={{
@@ -153,7 +235,7 @@ export default function PlacesAutocomplete({ placeholder, value, dotColor, onSel
         }}>
           {suggestions.map((s, i) => (
             <div
-              key={i}
+              key={s.placeId || i}
               onMouseDown={() => handleSelect(s)}
               style={{
                 padding: "10px 14px",
@@ -177,7 +259,7 @@ export default function PlacesAutocomplete({ placeholder, value, dotColor, onSel
               <span style={{ flex: 1 }}>{s.description}</span>
             </div>
           ))}
- 
+
           {/* Powered by Google — required by their ToS */}
           {import.meta.env.VITE_GOOGLE_MAPS_API_KEY && (
             <div style={{

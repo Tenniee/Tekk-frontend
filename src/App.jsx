@@ -5,6 +5,7 @@ import SearchScreen from "./screens/SearchScreen";
 import ResultsScreen from "./screens/ResultScreen";
 import NavigateScreen from "./screens/NavigateScreen";
 import AddRouteScreen from "./screens/AddRouteScreen";
+import AdminRoutesScreen from "./screens/AdminRoutesScreen";
 import BrowseScreen from "./screens/BrowseScreen";
 import { C } from "./components/ui";
  
@@ -22,6 +23,15 @@ function Shell() {
   // Auth state
   const [authed, setAuthed] = useState(true);
   const [user, setUser]     = useState(null);
+
+  // Hidden admin editor: open it by adding #admin to the address (e.g. http://localhost:5173/#admin)
+  const [adminOpen, setAdminOpen] = useState(() => window.location.hash === "#admin");
+  useEffect(() => {
+    const onHash = () => setAdminOpen(window.location.hash === "#admin");
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+  const closeAdmin = () => { if (window.location.hash === "#admin") window.location.hash = ""; };
  
   useEffect(() => {
     const token = localStorage.getItem("trekkng_token");
@@ -85,11 +95,22 @@ function Shell() {
  
         {/* Screen content */}
         <div style={{ flex: 1, overflowY: "auto", paddingBottom: isNavScreen ? 0 : "70px" }}>
-          {screen === "search"   && <SearchScreen />}
-          {screen === "results"  && <ResultsScreen />}
-          {screen === "navigate" && <NavigateScreen />}
-          {screen === "add"      && <AddRouteScreen />}
-          {screen === "browse"   && <BrowseScreen />}
+          {adminOpen ? (
+            <>
+              <button onClick={closeAdmin} style={{ background: "none", border: "none", color: C.textSec, fontSize: 12, cursor: "pointer", padding: "0.8rem 1rem 0" }}>
+                ← Back to app
+              </button>
+              <AdminRoutesScreen />
+            </>
+          ) : (
+            <>
+            {screen === "search"   && <SearchScreen />}
+            {screen === "results"  && <ResultsScreen />}
+            {screen === "navigate" && <NavigateScreen />}
+            {screen === "add"      && <AddRouteScreen />}
+            {screen === "browse"   && <BrowseScreen />}
+            </>
+          )}
         </div>
  
         {/* Bottom nav */}
@@ -101,9 +122,9 @@ function Shell() {
             display: "flex", zIndex: 50,
           }}>
             {NAV_ITEMS.map(item => {
-              const active = screen === item.id || (item.id === "search" && screen === "results");
+              const active = !adminOpen && (screen === item.id || (item.id === "search" && screen === "results"));
               return (
-                <button key={item.id} onClick={() => dispatch({ type: "SET_SCREEN", screen: item.id })} style={{
+                <button key={item.id} onClick={() => { closeAdmin(); dispatch({ type: "SET_SCREEN", screen: item.id }); }} style={{
                   flex: 1, padding: "0.6rem 0 0.8rem", background: "none", border: "none",
                   cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", gap: 4,
                 }}>

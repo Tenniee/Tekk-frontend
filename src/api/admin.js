@@ -61,3 +61,6 @@ export function adminUpdateRoute(routeId, changes) {
 export function adminReplaceStops(routeId, payload) {
   return adminRequest(`/admin/routes/${routeId}/stops`, { method: "PUT", body: payload });
 }
+
+export const adminDeleteRoute = (id) =>
+  request(`/admin/routes/${id}`, { method: "DELETE" }); // use your helper's real name

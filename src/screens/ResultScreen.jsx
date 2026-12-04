@@ -14,6 +14,11 @@ function durationLabel(min) {
   if (min < 60) return `${min} min`;
   return `${Math.floor(min / 60)}h ${min % 60}m`;
 }
+
+function transferLabel(n) {
+  if (n === 0) return "Direct";
+  return `${n} transfer${n !== 1 ? "s" : ""}`;
+}
  
 function LegSummaryTag({ leg }) {
   const color = leg.vehicle_type ? VEHICLE_COLOR[leg.vehicle_type] : C.green;
@@ -73,7 +78,7 @@ function ExpandedLeg({ leg, isLast }) {
  
 function JourneyCard({ option, onSelect }) {
   const [expanded, setExpanded] = useState(false);
-  const visibleLegs = option.legs.filter(l => l.type !== "ride");
+  const legs = option.legs ?? [];
  
   return (
     <div
@@ -92,7 +97,7 @@ function JourneyCard({ option, onSelect }) {
       {/* Header */}
       <div style={{ padding: "11px 13px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
         <div style={{ display: "flex", gap: 5, flexWrap: "wrap", flex: 1 }}>
-          {option.legs.map((leg, i) => <LegSummaryTag key={i} leg={leg} />)}
+          {legs.map((leg, i) => <LegSummaryTag key={i} leg={leg} />)}
           {option.label && (
             <Tag color={option.label === "Fastest" ? C.green : C.amber}>{option.label}</Tag>
           )}
@@ -102,7 +107,7 @@ function JourneyCard({ option, onSelect }) {
             {durationLabel(option.total_duration_min)}
           </div>
           <div style={{ fontSize: 11, color: C.textSec, marginTop: 1 }}>
-            ₦{option.total_fare_ngn} · {option.transfers === 0 ? "Direct" : `${option.transfers} transfer`}
+            ₦{option.total_fare_ngn} · {transferLabel(option.transfers)}
           </div>
         </div>
       </div>
@@ -111,8 +116,8 @@ function JourneyCard({ option, onSelect }) {
       {expanded && (
         <div style={{ padding: "0 13px 12px" }}>
           <div style={{ height: 1, background: C.border, marginBottom: 12 }} />
-          {option.legs.map((leg, i) => (
-            <ExpandedLeg key={i} leg={leg} isLast={i === option.legs.length - 1} />
+          {legs.map((leg, i) => (
+            <ExpandedLeg key={i} leg={leg} isLast={i === legs.length - 1} />
           ))}
           <button
             onClick={e => { e.stopPropagation(); onSelect(option); }}
@@ -138,6 +143,11 @@ export default function ResultsScreen() {
   const { journeyResult } = state;
  
   if (!journeyResult) return null;
+
+  // A real search result always has an options array. If it doesn't, what's in
+  // state is probably an error response, so don't treat it as "no routes".
+  const hasValidResult = Array.isArray(journeyResult.options);
+  const options = hasValidResult ? journeyResult.options : [];
  
   return (
     <div style={{ padding: "1rem" }}>
@@ -159,7 +169,18 @@ export default function ResultsScreen() {
         </div>
       </div>
  
-      {journeyResult.options.length === 0 ? (
+      {!hasValidResult ? (
+        <div style={{ textAlign: "center", padding: "3rem 1rem", color: C.textSec }}>
+          <div style={{ fontSize: 32, marginBottom: "0.75rem" }}>⚠️</div>
+          <div style={{ fontSize: 15, marginBottom: 6 }}>Something went wrong with the search</div>
+          <div style={{ fontSize: 13, color: C.textMuted, marginBottom: "1.5rem" }}>
+            Please go back and try again
+          </div>
+          <GreenButton variant="outline" onClick={() => dispatch({ type: "SET_SCREEN", screen: "search" })}>
+            BACK TO SEARCH
+          </GreenButton>
+        </div>
+      ) : options.length === 0 ? (
         <div style={{ textAlign: "center", padding: "3rem 1rem", color: C.textSec }}>
           <div style={{ fontSize: 32, marginBottom: "0.75rem" }}>🗺</div>
           <div style={{ fontSize: 15, marginBottom: 6 }}>No routes found yet</div>
@@ -173,9 +194,9 @@ export default function ResultsScreen() {
       ) : (
         <>
           <SectionLabel style={{ marginBottom: "0.75rem" }}>
-            {journeyResult.options.length} option{journeyResult.options.length !== 1 ? "s" : ""} found · tap to expand
+            {options.length} option{options.length !== 1 ? "s" : ""} found · tap to expand
           </SectionLabel>
-          {journeyResult.options.map((option, i) => (
+          {options.map((option, i) => (
             <JourneyCard
               key={i}
               option={option}
