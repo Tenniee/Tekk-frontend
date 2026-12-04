@@ -4,7 +4,7 @@
  * All functions gracefully fall back to mock data when API key is missing.
  */
  
-const API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || 'AIzaSyD12tCCoClZpvws009sfimEMy6DZpr_MTc';
+const API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
 const LAGOS_BOUNDS = {
   north: 6.7020,
   south: 6.3930,
@@ -58,8 +58,19 @@ export function loadGoogleMaps() {
  * Get place suggestions as user types.
  * Falls back to local Lagos lookup when no API key.
  */
+// Every call here is billed/quota-counted by Google, so we: skip very short input,
+// remember answers we've already fetched, and stop calling for a while once Google
+// says the daily quota is used up (the app then falls back to your own saved places).
+const suggestionCache = new Map();
+let quotaBlockedUntil = 0;
+
+export function placesQuotaExceeded() { return Date.now() < quotaBlockedUntil; }
+
 export async function getPlaceSuggestions(input) {
-  if (!input || input.trim().length < 2) return [];
+  const q = (input || "").trim().toLowerCase();
+  if (q.length < 3) return [];
+  if (suggestionCache.has(q)) return suggestionCache.get(q);
+  if (placesQuotaExceeded()) return [];
 
   const google = await loadGoogleMaps();
 
@@ -79,7 +90,7 @@ export async function getPlaceSuggestions(input) {
       locationBias: LAGOS_BOUNDS,
       sessionToken: getSessionToken(google),
     });
-    return suggestions
+    const items = suggestions
       .filter(s => s.placePrediction)
       .map(s => {
         const text = s.placePrediction.text.text;
@@ -89,8 +100,16 @@ export async function getPlaceSuggestions(input) {
           fullDescription: text,
         };
       });
+    suggestionCache.set(q, items);
+    return items;
   } catch (err) {
-    console.warn("[maps] Place suggestions failed:", err);
+    const msg = String(err?.message || err);
+    if (/quota|429|RESOURCE_EXHAUSTED/i.test(msg)) {
+      quotaBlockedUntil = Date.now() + 10 * 60 * 1000;   // pause 10 min
+      console.warn("[maps] Google daily quota reached; pausing autocomplete for 10 minutes.");
+    } else {
+      console.warn("[maps] Place suggestions failed:", err);
+    }
     return [];
   }
 }

@@ -62,7 +62,7 @@ export default function LocationPicker({
 
   const fetchSuggestions = useCallback(async (input) => {
     const reqId = ++requestRef.current;
-    if (input.trim().length < 2) {
+    if (input.trim().length < 3) {
       setSuggestions([]); setOpen(false); setLoading(false); setError(null);
       return;
     }
@@ -118,7 +118,7 @@ export default function LocationPicker({
     // The old selection's coordinates no longer belong to this text.
     if (value) onChange(null);
     clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => fetchSuggestions(val), 280);
+    debounceRef.current = setTimeout(() => fetchSuggestions(val), 500);
   };
 
   const handleSelect = async (item) => {
